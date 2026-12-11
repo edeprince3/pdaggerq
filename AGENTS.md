@@ -10,16 +10,23 @@
 
 ## Build
 
+Run every build and test in the `pdev` conda env. Do not borrow another env or a scratch venv: other envs on a development machine may carry their own pdaggerq install, which shadows parts of the checkout (e.g. `pdaggerq.numerical.codegen` loads from site-packages) and gives import failures that look like test failures. If `pdev` is missing, create it exactly like this (tested on macOS arm64; unpinned, conda-forge resolves Psi4 builds that do not import: Psi4 1.9.1 on Python 3.12 wants `libint2.2.dylib` but gets libint 2.14; Psi4 1.10.2 misses an `einsums` symbol; libxc 7.2 lacks a functional Psi4 1.10 registers):
+
 ```bash
-conda create -n pdev python=3.12 cmake setuptools numpy pytest -c conda-forge -y
+conda create -n pdev -c conda-forge -y python=3.13 cmake setuptools numpy pytest \
+    "psi4=1.10=py313h794fbf6_2" "einsums=1.1.1" "libint=2.9.0" "libxc-c=7.0.0" \
+    "gau2grid=2.0.8" "optking=0.4.2" "qcelemental=0.30.0" "qcengine=0.34.0"
+conda run -n pdev pip install --only-binary=pyscf -r tests/requirements.txt   # PySCF from a wheel: its source build fails on macOS
 conda run -n pdev pip install -e .
-conda run -n pdev pip install -r tests/requirements.txt
+conda run -n pdev python -c "import psi4; psi4.geometry('He'); print(psi4.energy('scf/sto-3g'))"   # about -2.80791
 ```
 
+- `pdev` holds one editable install, and this repository usually has several worktrees. Before testing a worktree, run `conda run -n pdev pip install -e .` from it, then check that `conda run -n pdev python -c "import pdaggerq, pdaggerq.numerical.codegen as c; print(pdaggerq.__file__, c.__file__)"` points into that worktree.
 - Use `conda run -n pdev` consistently: `setup.py` passes that interpreter to CMake, avoiding an extension built for a different Python.
 - The editable build writes `pdaggerq/_pdaggerq*.so` into the source package. Repo-root imports work only after that artifact exists.
 - C++ changes are not auto-rebuilt; rerun `conda run -n pdev pip install -e .`. If CMake state is suspect, remove `build/` first and rebuild.
-- `tests/requirements.txt` does not install Psi4. Only the spin-traced graph tests need it; `tests/pq_numerical_test.py` uses PySCF when it is installed and falls back to Psi4.
+- `tests/requirements.txt` does not install Psi4 (the env above does). Only the spin-traced graph tests need it; `tests/pq_numerical_test.py` uses PySCF when it is installed and falls back to Psi4.
+- Pass test files to pytest as separate arguments: in zsh an unquoted `$files` is not split into words, and pytest then reports one long file name as not found.
 
 ## Focused Verification
 
