@@ -83,7 +83,7 @@ opt.add(pq, equation_name, label_order)
 |---|---|
 | 0 | Terms exactly as pdaggerq wrote them. |
 | 1 | The cheapest contraction order for each term (the default). |
-| 2 | Shared intermediates: products that occur in several terms are computed once, into `tmps_`, and freed after their last use. Products are matched up to renaming of contraction labels and up to the antisymmetry pdaggerq assumes. |
+| 2 | Shared intermediates: products that occur in several terms are computed once, into `tmps_`, and freed after their last use. Products are matched up to renaming of contraction labels and up to the antisymmetry pdaggerq assumes. Terms of an equation that carry the same permutation operator are summed into one `tmps_` intermediate and permuted once. |
 | 3 | Hoisting: parts that do not change between calls of the generated code are computed once, into `reused_` (see [Hoisting](#hoisting-opt_level-3)). |
 | 4 | Merging: terms that differ in one part are summed before the expensive contraction (see [Merging](#merging-opt_level-4)). |
 
@@ -173,7 +173,9 @@ The generated code expects its inputs under these names:
 Intermediates live in dicts that the calling code creates: `tmps_` (per call; entries are
 deleted after their last use), and `reused_` (kept between calls). In C++, scalar intermediates
 live in `scalars_` and `reused_scalars_`. A term with a permutation operator is computed once
-into `perm_tmp`, and its permuted copies are added to the target.
+into `perm_tmp`, and its permuted copies are added to the target. At level 2 and above, the
+terms of an equation that share a permutation operator are first summed into `tmps_["p0001_..."]`
+and permuted once: for the spin-orbital CCSDT t3 residual, 11 permuted copies instead of 311.
 
 With spin blocking, keys carry the spin block and the spaces:
 `f["aa_ov"]`, `eri["abab_vvoo"]`, `t2["abab"]`.

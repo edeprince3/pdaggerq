@@ -171,7 +171,7 @@ std::pair<Program, Program> PQOpt::build(bool blocks) const {
     if (opt_level_ >= 2)
         program_equations = extract_intermediates(equations, sizes_, max_temps_, use_antisymmetry_);
     program_equations.insert(program_equations.end(), equations.begin(), equations.end());
-    Program program = build_program(program_equations, opt_level_ >= 1, sizes_);
+    Program program = build_program(program_equations, opt_level_ >= 1, sizes_, {}, opt_level_ >= 2);
 
     // the reused_ intermediates the per-call code does not read (e.g. the pieces of a merged
     // sum) are freed once they have been used
@@ -189,7 +189,7 @@ std::pair<Program, Program> PQOpt::build(bool blocks) const {
     if (opt_level_ >= 2 && !reused.empty())
         reused_equations = extract_intermediates(reused, sizes_, max_temps_, use_antisymmetry_, "r");
     reused_equations.insert(reused_equations.end(), reused.begin(), reused.end());
-    return {program, build_program(reused_equations, true, sizes_, free_reused)};
+    return {program, build_program(reused_equations, true, sizes_, free_reused, true)};
 }
 
 std::vector<std::string> PQOpt::to_strings(const std::string &type, const std::string &part) {
