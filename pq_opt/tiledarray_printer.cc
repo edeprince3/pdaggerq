@@ -88,6 +88,22 @@ class TiledArrayPrinter : public Printer {
             return out;
         }
 
+        // P[x] for x a tensor labelled like the target (e.g. a sum of terms that share P):
+        // permuted copies of x itself
+        if (stmt.coeff == 1.0 && stmt.rhs && stmt.rhs->is_leaf() && stmt.rhs->leaf->idx == T.idx) {
+            bool assign = stmt.assign;
+            for (const PermTerm &p : stmt.perms) {
+                std::string src = ref(*stmt.rhs->leaf, permuted(T.idx, p));
+                if (assign) {
+                    out.push_back(R + " = " + (p.sign < 0 ? "-1.0 * " : "") + src + ";");
+                    assign = false;
+                } else {
+                    out.push_back(R + (p.sign < 0 ? " -= " : " += ") + src + ";");
+                }
+            }
+            return out;
+        }
+
         // P[x] with x computed once, in a scope that frees it
         TensorRef tmp{"perm_tmp", "", T.idx};
         out.push_back("{");

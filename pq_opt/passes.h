@@ -199,9 +199,12 @@ std::vector<Equation> merge_by_anchor(std::vector<Equation> &eqs, const Sizes &s
  * @param sizes index extents for the cost model
  * @param free_reused the keys of reused_ intermediates to free after their last use too
  *        (those that are only needed to build other reused_ ones)
+ * @param group_permutations sum the terms of an equation that share a permutation operator
+ *        into a tmps_ intermediate and apply the operator once (opt_level >= 2, where generated
+ *        code has tmps_)
  */
 Program build_program(const std::vector<Equation> &eqs, bool reorder, const Sizes &sizes,
-                      const std::set<std::string> &free_reused = {});
+                      const std::set<std::string> &free_reused = {}, bool group_permutations = false);
 
 } // namespace pdaggerq::opt
 
