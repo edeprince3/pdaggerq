@@ -2151,6 +2151,8 @@ std::vector<std::shared_ptr<pq_string>> pq_helper::build_new_strings(double fact
             for (int id = 0; id < ne; id++) fe *= (id+1);
             factor *= 1.0 / (fe*fe);
 
+            // 1/nb!: boson operators are symmetric
+            for (int id = 2; id <= nb; id++) factor /= id;
             newguy->set_amplitudes('t', ne, ne, nb, labels, op_portions);
 
         }else if (op.substr(0, 2) == "tb" || op.substr(0, 2) == "Tb") {
@@ -2161,6 +2163,8 @@ std::vector<std::shared_ptr<pq_string>> pq_helper::build_new_strings(double fact
 
             for (int id = 0; id < nb; id++) newguy->is_boson_dagger.push_back(true);
 
+            // 1/nb!: boson operators are symmetric
+            for (int id = 2; id <= nb; id++) factor /= id;
             newguy->set_amplitudes('t', 0, 0, nb, labels, op_portions);
 
         }else if (op.substr(0, 1) == "t"){
@@ -2315,6 +2319,8 @@ std::vector<std::shared_ptr<pq_string>> pq_helper::build_new_strings(double fact
 
             for (int id = 0; id < nb; id++) newguy->is_boson_dagger.push_back(true);
 
+            // 1/nb!: boson operators are symmetric
+            for (int id = 2; id <= nb; id++) factor /= id;
             newguy->set_amplitudes('r', n_create, n_annihilate, nb, labels, op_portions);
 
         }else if (op.substr(0, 2) == "rb" || op.substr(0, 2) == "Rb") {
@@ -2325,6 +2331,8 @@ std::vector<std::shared_ptr<pq_string>> pq_helper::build_new_strings(double fact
 
             for (int id = 0; id < nb; id++) newguy->is_boson_dagger.push_back(true);
 
+            // 1/nb!: boson operators are symmetric
+            for (int id = 2; id <= nb; id++) factor /= id;
             newguy->set_amplitudes('r', 0, 0, nb, labels, op_portions);
 
         }else if (op.substr(0, 3) == "rep" || op.substr(0, 3) == "Rep") {
@@ -2590,6 +2598,8 @@ std::vector<std::shared_ptr<pq_string>> pq_helper::build_new_strings(double fact
 
             for (int id = 0; id < nb; id++) newguy->is_boson_dagger.push_back(false);
 
+            // 1/nb!: boson operators are symmetric
+            for (int id = 2; id <= nb; id++) factor /= id;
             newguy->set_amplitudes('l', n_create, n_annihilate, nb, labels, op_portions);
 
         }else if (op.substr(0, 2) == "lb" || op.substr(0, 2) == "Lb") {
@@ -2600,6 +2610,8 @@ std::vector<std::shared_ptr<pq_string>> pq_helper::build_new_strings(double fact
 
             for (int id = 0; id < nb; id++) newguy->is_boson_dagger.push_back(false);
 
+            // 1/nb!: boson operators are symmetric
+            for (int id = 2; id <= nb; id++) factor /= id;
             newguy->set_amplitudes('l', 0, 0, nb, labels, op_portions);
 
         }else if (op.substr(0, 1) == "l" || op.substr(0, 1) == "L"){
@@ -2712,6 +2724,8 @@ std::vector<std::shared_ptr<pq_string>> pq_helper::build_new_strings(double fact
 
             for (int id = 0; id < nb; id++) newguy->is_boson_dagger.push_back(true);
 
+            // 1/nb!: boson operators are symmetric
+            for (int id = 2; id <= nb; id++) factor /= id;
             newguy->set_amplitudes('x', n_create, n_annihilate, nb, labels, op_portions);
 
         }else if (op.substr(0, 2) == "xb" || op.substr(0, 2) == "Xb") {
@@ -2722,6 +2736,8 @@ std::vector<std::shared_ptr<pq_string>> pq_helper::build_new_strings(double fact
 
             for (int id = 0; id < nb; id++) newguy->is_boson_dagger.push_back(true);
 
+            // 1/nb!: boson operators are symmetric
+            for (int id = 2; id <= nb; id++) factor /= id;
             newguy->set_amplitudes('x', 0, 0, nb, labels, op_portions);
 
         }else if (op.substr(0, 3) == "xep" || op.substr(0, 3) == "Xep") {
@@ -2911,6 +2927,8 @@ std::vector<std::shared_ptr<pq_string>> pq_helper::build_new_strings(double fact
 
             for (int id = 0; id < nb; id++) newguy->is_boson_dagger.push_back(false);
 
+            // 1/nb!: boson operators are symmetric
+            for (int id = 2; id <= nb; id++) factor /= id;
             newguy->set_amplitudes('y', n_create, n_annihilate, nb, labels, op_portions);
 
         }else if (op.substr(0, 2) == "yb" || op.substr(0, 2) == "Yb") {
@@ -2921,6 +2939,8 @@ std::vector<std::shared_ptr<pq_string>> pq_helper::build_new_strings(double fact
 
             for (int id = 0; id < nb; id++) newguy->is_boson_dagger.push_back(false);
 
+            // 1/nb!: boson operators are symmetric
+            for (int id = 2; id <= nb; id++) factor /= id;
             newguy->set_amplitudes('y', 0, 0, nb, labels, op_portions);
 
         }else if (op.substr(0, 3) == "yep" || op.substr(0, 3) == "Yep") {
