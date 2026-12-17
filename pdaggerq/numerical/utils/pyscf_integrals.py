@@ -162,7 +162,7 @@ def spatial_to_spin_orbital_tei(gaa, gab, gbb, n, noa, nob, antisymmetrize_eris 
     return sg
 
 
-def get_quadrupole_integrals_with_spin(mf, nfzc = 0):
+def get_quadrupole_integrals_with_spin(mf, nfzc = 0, use_quadrupole_integrals = True):
     """
 
     get quadrupole integrals from pyscf, with spin
@@ -190,9 +190,39 @@ def get_quadrupole_integrals_with_spin(mf, nfzc = 0):
 
     q_aa = []
     q_bb = []
-    for (i, j) in comps:
-        q_aa.append(-np.einsum('up,vq,uv->pq', Ca, Ca, rr[i, j])[nfzc:, nfzc:])
-        q_bb.append(-np.einsum('up,vq,uv->pq', Cb, Cb, rr[i, j])[nfzc:, nfzc:])
+    if use_quadrupole_integrals:
+        print('    Using quadrupole integrals for DSE', flush=True)
+
+        # AO quadrupole integrals: <mu|r_i r_j|nu>
+        nao = mol.nao_nr()
+        rr = mol.intor('int1e_rr').reshape(3, 3, nao, nao)
+
+        # invert sign for consistency with psi4
+        for i, j in comps:
+            q_aa.append(-np.einsum('up,vq,uv->pq', Ca, Ca, rr[i, j], optimize=True)[nfzc:, nfzc:])
+            q_bb.append(-np.einsum('up,vq,uv->pq', Cb, Cb, rr[i, j], optimize=True)[nfzc:, nfzc:])
+
+    else:
+        print('    Using squared dipole integrals for DSE', flush=True)
+
+        # AO dipole integrals: <mu|r_i|nu>
+        d = mol.intor('int1e_r', comp=3)
+
+        # Inverse AO overlap matrix
+        S_inv = np.linalg.inv(mol.intor('int1e_ovlp'))
+
+        for i, j in comps:
+            # Invert sign so d^2 and q are handled the same way downstream
+            tmp = -np.einsum('pr,rs,sq->pq', d[i], S_inv, d[j], optimize=True)
+
+            # Hermitize non-diagonal Cartesian components
+            if i != j:
+                tmp = 0.5 * (tmp + tmp.T)
+
+            q_aa.append(np.einsum('up,vq,uv->pq', Ca, Ca, tmp, optimize=True)[nfzc:, nfzc:])
+            q_bb.append(np.einsum('up,vq,uv->pq', Cb, Cb, tmp, optimize=True)[nfzc:, nfzc:])
+
+            del tmp
 
     return q_aa, q_bb
 

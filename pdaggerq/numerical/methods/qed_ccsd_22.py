@@ -15,6 +15,9 @@ class QED_CCSD_22:
         self.max_iter = kwargs.get('max_iter', 50)
         self.cavity_lambda = kwargs.get('cavity_lambda', 0.0)
         self.cavity_frequency = kwargs.get('cavity_frequency', 0.07349864501573)
+        self.diis_size = kwargs.get('diis_size', 8)
+        self.diis_start_cycle = kwargs.get('diis_start_cycle', 4)
+        self.use_quadrupole_integrals = kwargs.get('use_quadrupole_integrals', True)
 
         # Create an empty dictionary to hold the pq-generated equations
         local_namespace = {}
@@ -173,7 +176,11 @@ class QED_CCSD_22:
             is_qed = True,
             T_list = self.T_list,
             cavity_lambda = self.cavity_lambda,
-            cavity_frequency= self.cavity_frequency
+            cavity_frequency= self.cavity_frequency,
+            diis_size = self.diis_size,
+            diis_start_cycle = self.diis_start_cycle,
+            max_iter = self.max_iter,
+            use_quadrupole_integrals = self.use_quadrupole_integrals
         )
         self.efzc = self.cc_solver.efzc
         self.nuclear_repulsion_energy = self.cc_solver.nuclear_repulsion_energy

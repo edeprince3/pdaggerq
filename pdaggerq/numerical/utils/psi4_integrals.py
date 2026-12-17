@@ -118,7 +118,7 @@ def spatial_to_spin_orbital_tei(gaa, gab, gbb, n, noa, nob, antisymmetrize_eris 
 
     return sg
 
-def get_quadrupole_integrals_with_spin(wfn, nfzc = 0):
+def get_quadrupole_integrals_with_spin(wfn, nfzc = 0, use_quadrupole_integrals = True):
     """
 
     get quadrupole integrals from psi4, with spin
@@ -137,12 +137,31 @@ def get_quadrupole_integrals_with_spin(wfn, nfzc = 0):
     # use Psi4's MintsHelper to generate integrals
     mints = psi4.core.MintsHelper(wfn.basisset())
 
-    q = np.asarray(mints.ao_quadrupole())
     q_aa = []
     q_bb = []
-    for i in range (len(q)):
-        q_aa.append(np.einsum('uj,vi,uv', Ca, Ca, q[i])[nfzc:, nfzc:])
-        q_bb.append(np.einsum('uj,vi,uv', Cb, Cb, q[i])[nfzc:, nfzc:])
+    if use_quadrupole_integrals:
+        print('    Using quadrupole integrals for DSE', flush=True)
+        q = np.asarray(mints.ao_quadrupole())
+        for i in range (len(q)):
+            q_aa.append(np.einsum('uj,vi,uv', Ca, Ca, q[i])[nfzc:, nfzc:])
+            q_bb.append(np.einsum('uj,vi,uv', Cb, Cb, q[i])[nfzc:, nfzc:])
+    else:
+        print('    Using squared dipole integrals for DSE', flush=True)
+        d = np.asarray(mints.ao_dipole())
+        S_inv = np.linalg.inv(np.asarray(mints.ao_overlap()))
+        for i in range (len(d)):
+            for j in range(i, len(d)):
+                # invert sign so d^2 and q are handled the same way downstream
+                tmp = -1.0 * np.einsum('pr,rs,sq->pq', d[i], S_inv, d[j], optimize=True)
+
+                # hermitize if dealing with non-diagonal tensor component
+                if i!=j:
+                    tmp = 0.5 * (tmp + tmp.T)
+
+                q_aa.append(np.einsum('uj,uv,vi->ji', Ca, tmp, Ca, optimize=True)[nfzc:, nfzc:])
+                q_bb.append(np.einsum('uj,uv,vi->ji', Cb, tmp, Cb, optimize=True)[nfzc:, nfzc:])
+
+                del tmp
 
     return q_aa, q_bb
 
