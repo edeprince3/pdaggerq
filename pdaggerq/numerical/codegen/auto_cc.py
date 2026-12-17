@@ -1518,29 +1518,33 @@ def cc_response_terms(term_name,
             ham_terms.append(['ON', 'B+']) # nuclear part of bilinear coupling
             ham_terms.append(['ON', 'B-']) # nuclear part of bilinear coupling
             
+        # the bilinear coupling enters H with a minus sign, as in the residual, lambda, and sigma equations
+        ham_sign = {'d+': -1.0, 'd-': -1.0, 'ON': -1.0}
+
         for term in ham_terms:
             h = term[0]
+            s = ham_sign.get(h, 1.0)
             for x in Ra:
                 for y in Rb:
-                    pq.add_st_operator( 1.0, [h, x, y], T)
-                    pq.add_st_operator( 1.0, [h, x, y], T)
-                    pq.add_st_operator( 1.0, [h, x, y], T)
-                    pq.add_st_operator( 1.0, [h, x, y], T)
+                    pq.add_st_operator( s, [h, x, y], T)
+                    pq.add_st_operator( s, [h, x, y], T)
+                    pq.add_st_operator( s, [h, x, y], T)
+                    pq.add_st_operator( s, [h, x, y], T)
         
-                    pq.add_st_operator(-1.0, [x, h, y], T)
-                    pq.add_st_operator(-1.0, [x, h, y], T)
-                    pq.add_st_operator(-1.0, [x, h, y], T)
-                    pq.add_st_operator(-1.0, [x, h, y], T)
+                    pq.add_st_operator(-s, [x, h, y], T)
+                    pq.add_st_operator(-s, [x, h, y], T)
+                    pq.add_st_operator(-s, [x, h, y], T)
+                    pq.add_st_operator(-s, [x, h, y], T)
         
-                    pq.add_st_operator(-1.0, [y, h, x], T)
-                    pq.add_st_operator(-1.0, [y, h, x], T)
-                    pq.add_st_operator(-1.0, [y, h, x], T)
-                    pq.add_st_operator(-1.0, [y, h, x], T)
+                    pq.add_st_operator(-s, [y, h, x], T)
+                    pq.add_st_operator(-s, [y, h, x], T)
+                    pq.add_st_operator(-s, [y, h, x], T)
+                    pq.add_st_operator(-s, [y, h, x], T)
         
-                    pq.add_st_operator( 1.0,[y, x, h], T)
-                    pq.add_st_operator( 1.0,[y, x, h], T)
-                    pq.add_st_operator( 1.0,[y, x, h], T)
-                    pq.add_st_operator( 1.0,[y, x, h], T)
+                    pq.add_st_operator( s,[y, x, h], T)
+                    pq.add_st_operator( s,[y, x, h], T)
+                    pq.add_st_operator( s,[y, x, h], T)
+                    pq.add_st_operator( s,[y, x, h], T)
                 pass
     else:
         raise Exception("invalid term_type in cc_response_terms")
