@@ -42,7 +42,9 @@ class cc:
         r_convergence = 1e-6,
         diis_size = 8,
         diis_start_cycle = 4,
+        max_iter = 50,
         is_qed = False,
+        use_quadrupole_integrals = True,
         cc_energy_func = None,
         T_list = [],
         L_list = [],
@@ -61,13 +63,17 @@ class cc:
         :params mol: a psi4 molecule object, or a pyscf Mole object (matching whichever package
             wfn came from)
         :params e_convergence: energy convergence thershold
-        :params r_convergence: residual equation convergence thershold
+        :params r_convergence: residual equation convergence threshold
+        :params diis_size: size of diis space
+        :params diis_start_cycle: iteration at which to start DIIS
+        :params max_iter: maximum number of cc iterations
         :params nfzc: number of frozen core
         :params T_list: list of dictionaries representing cluster amplitudes
         :params L_list: list of dictionaries representing lambda amplitudes
         :params cc_energy_func: python function for evaluating the cc energy
         :params cc_pseudoenergy_func: python function for evaluating the lambda cc pseudoenergy
         :params is_qed: is this qed-cc?
+        :params use_quadrupole_integrals: flag to use quadrupole instead of squared dipole in DSE
         :params cavity_frequency: cavity frequency for qed-cc
         :params cavity_lambda: cavity coupling strength for qed-cc
         :params t1_transformation: fold the t1 amplitudes into the integrals (see t1_transform_integrals).
@@ -84,6 +90,7 @@ class cc:
         self.r_convergence = r_convergence
         self.diis_size = diis_size
         self.diis_start_cycle = diis_start_cycle
+        self.max_iter = max_iter
  
         # figure out once whether wfn/mol are psi4 or pyscf objects, and which integrals
         # module matches -- everything below that used to hardcode psi4 goes through these
@@ -94,6 +101,7 @@ class cc:
         self.cavity_frequency = cavity_frequency
         self.cavity_lambda = np.array(cavity_lambda)
         self.is_qed = is_qed
+        self.use_quadrupole_integrals = use_quadrupole_integrals
  
         if self.is_qed and self.nfzc > 0:
             raise Exception("QED-CC does not work with frozen core")
@@ -166,7 +174,9 @@ class cc:
             self.f_bb -= np.einsum('pi,iq->pq', dipole_bb[:, ob], dipole_bb[ob, :])
  
             # update fock matrix with dse term from quadrupole integrals
-            tmp_quadrupole_aa, tmp_quadrupole_bb = self._integrals.get_quadrupole_integrals_with_spin(self.wfn, nfzc = self.nfzc)
+            tmp_quadrupole_aa, tmp_quadrupole_bb = self._integrals.get_quadrupole_integrals_with_spin(self.wfn,
+                                                                                                      nfzc = self.nfzc,
+                                                                                                      use_quadrupole_integrals = self.use_quadrupole_integrals)
  
             quadrupole_aa = np.zeros_like(tmp_quadrupole_aa[0])
             quadrupole_bb = np.zeros_like(tmp_quadrupole_bb[0])
@@ -597,6 +607,7 @@ class cc:
  
         diis_update = DIIS(diis_size, start_iter=diis_start_cycle)
         old_vec = np.zeros((self.amplitude_size))
+        max_iter = self.max_iter
 
         # the integrals carry t1 (the residuals and energy are evaluated with the current t1)
         t1_transform = self.t1_transformation and not is_lambda
