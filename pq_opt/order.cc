@@ -108,6 +108,26 @@ double cost(const ExprPtr &expr, const Sizes &sizes) {
     return flops;
 }
 
+double work(const ExprPtr &expr, const Sizes &sizes, double element_cost) {
+    if (!expr) return 0.0;
+    double elements = extent(expr->idx, sizes);
+    if (expr->is_leaf()) return 2.0 * element_cost * elements; // a copy: read and written
+
+    // each contraction reads its operands and writes its result
+    double below = 0.0;
+    for (const ExprPtr &arg : expr->args) {
+        elements += extent(arg->idx, sizes);
+        if (!arg->is_leaf()) below += work(arg, sizes, element_cost) - cost(arg, sizes);
+    }
+    return cost(expr, sizes) + below + element_cost * elements;
+}
+
+double work(const Stmt &stmt, const Sizes &sizes, double element_cost) {
+    // each permuted copy is one more pass over the target
+    return work(stmt.rhs, sizes, element_cost)
+           + 2.0 * element_cost * stmt.perms.size() * extent(stmt.target.idx, sizes);
+}
+
 // what is the most expensive single contraction in this subtree, and how
 // does it scale? The answer is symbolic, a count of indices per space such
 // as {o:2, v:4} (printed o2v4). So unlike cost, it doesn't depend on sizes.

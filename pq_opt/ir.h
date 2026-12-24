@@ -98,6 +98,11 @@ struct Term {
 struct Equation {
     TensorRef lhs;
     std::vector<Term> terms;
+
+    // groups of lhs labels in which the equation is antisymmetric. set by unify_permutations,
+    // which puts every term under the full antisymmetrizer over them; inside a term with that
+    // operator, renaming these labels only changes the sign. empty otherwise
+    std::vector<std::vector<std::string>> antisymmetric;
 };
 
 // a contraction tree. a leaf holds a tensor; an internal node contracts its

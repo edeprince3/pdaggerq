@@ -68,6 +68,20 @@ double extent(const Indices &idx, const Sizes &sizes);
 /// flops of the contraction at this node plus all below it
 double cost(const ExprPtr &expr, const Sizes &sizes);
 
+/**
+ * the flops of a tree plus the cost of the elements it moves, in flops
+ *
+ * a copy or a permuted add of a large array does no flops but takes time: in TiledArray (CCSD and
+ * CCSDT on 28- and 40-core nodes) an element read or written costs about as much as 150
+ * multiply-adds of a large contraction. without this, copying the vvvv integrals in order to add
+ * terms to them looks free
+ * @param element_cost flops per element read or written; 0 gives cost()
+ */
+double work(const ExprPtr &expr, const Sizes &sizes, double element_cost);
+
+/// the same for a statement, with a pass over the target per permuted copy
+double work(const Stmt &stmt, const Sizes &sizes, double element_cost);
+
 /// the costliest single contraction in the tree, as counts per index space (e.g. o2v4)
 std::map<char, int> scaling(const ExprPtr &expr);
 
@@ -95,6 +109,33 @@ bool is_fixed(const ExprPtr &expr);
 /// the subtrees of a tree from optimal_expr(..., calls > 0) that are computed once: the
 /// fixed internal children of varying nodes with no intermediate larger than cap
 std::vector<ExprPtr> hoisted_subtrees(const ExprPtr &root, double cap, const Sizes &sizes);
+
+/// permutations.cc: one permutation operator per equation (opt_level >= 4)
+
+/**
+ * put every term of an equation under the full antisymmetrizer over its lhs labels
+ *
+ * pdaggerq gives each term the smallest permutation operator that works for it (P(i,j), PP3,
+ * PP6, ...), and terms with different operators cannot be merged. an equation that is
+ * antisymmetric in groups of lhs labels equals the antisymmetrizer A over them applied to
+ * itself, divided by the number of permutations |G|, so c_k P_k[X_k] can be written
+ * c_k |P_k| / |G| A[X_k] for every term. then all terms carry one operator, and the lhs labels
+ * inside it can be renamed when terms are matched (Equation::antisymmetric). the antisymmetry
+ * is checked on the terms, not assumed; an equation without any is left alone
+ *
+ * @param eqs the equations; their terms' operators and coefficients are rewritten
+ * @return whether any equation was rewritten
+ */
+bool unify_permutations(std::vector<Equation> &eqs);
+
+/**
+ * apply the antisymmetrizer of unify_permutations one group of labels at a time, through a
+ * tmps_["q0001_..."] of the lhs's shape: 6 + 6 permuted copies rather than 36 for A(abc)A(ijk)
+ * @param eqs the equations, after merging
+ * @param key_prefix put before each new intermediate's key, as for extract_intermediates
+ * @return the equations and the new intermediates, in the order they must be computed
+ */
+std::vector<Equation> split_permutations(std::vector<Equation> eqs, const std::string &key_prefix = "");
 
 /// intermediates.cc: shared intermediates (opt_level >= 2)
 
@@ -175,20 +216,23 @@ std::vector<Equation> merge_terms(std::vector<Equation> &eqs, size_t first_id, b
  * merge terms that differ only in what they multiply one tensor by (opt_level >= 4, after
  * merge_terms)
  *
- * each term's anchor F is its largest fixed tensor when some tensor varies between calls
- * (and only terms with varying tensors take part), or its largest tensor otherwise (e.g. CC
- * residuals). the terms of an equation with the same anchor, contracted the same way (up to
- * antisymmetry), and the same permutation operator, c_k P[F R_k], become one term P[F S],
- * where S = sum_k c_k R_k is a tmps_ built on every call. a term takes part only if building
- * its R_k first costs less than its own best order, and a group only if the flops saved exceed
- * the one contraction of F with S
+ * any tensor of a term can be its anchor F, except that when some tensor varies between calls
+ * only terms with varying tensors take part, anchored on a fixed one. the terms of an equation
+ * with the same anchor, contracted the same way (up to antisymmetry), and the same permutation
+ * operator, c_k P[F R_k], can become one term P[F S], where S = sum_k c_k R_k is a tmps_ built
+ * on every call (in CC residuals, F is typically a t amplitude and S a dressed integral). a
+ * term takes part only if building its R_k first costs less than its own best order. costs
+ * include the elements moved (see work), so S is not a copy of the largest integrals. greedy:
+ * the group that saves the most work, net of the one contraction of F with S, is merged
+ * first, until none saves any
  *
  * @param eqs the equations; merged terms are replaced
  * @param sizes index extents for the cost model
  * @param use_antisymmetry as for extract_intermediates
  * @return the definitions of the sums, to be computed before the equations that read them
  */
-std::vector<Equation> merge_by_anchor(std::vector<Equation> &eqs, const Sizes &sizes, bool use_antisymmetry);
+std::vector<Equation> merge_by_anchor(std::vector<Equation> &eqs, const Sizes &sizes, double element_cost,
+                                      bool use_antisymmetry);
 
 /// build_program.cc: equations -> statements
 

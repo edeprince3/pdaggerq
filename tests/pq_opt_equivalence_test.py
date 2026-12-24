@@ -49,6 +49,10 @@ QED = ELECTRONIC + [(1.0, ['w0']), (-1.0, ['d+']), (-1.0, ['d-'])]
 # without l are constant (opt_level 3 computes them once)
 LAMBDA = [(sign * c, ops) for c, h in ELECTRONIC for sign, ops in ((1.0, h + ['e1(a,i)']), (-1.0, ['e1(a,i)'] + h))]
 
+# the same for the doubles, <0|(1 + L) e(-T) [H, e2(a,b,j,i)] e(T)|0>
+LAMBDA_DOUBLES = [(sign * c, ops) for c, h in ELECTRONIC
+                  for sign, ops in ((1.0, h + ['e2(a,b,j,i)']), (-1.0, ['e2(a,b,j,i)'] + h))]
+
 # name -> (equations {lhs: (left ops, right ops, label order)}, T operators, options, spin blocked,
 #          Hamiltonian)
 CASES = {
@@ -64,6 +68,14 @@ CASES = {
               "Hsd": ([["e1(i,a)"]], [["e2(e,f,n,m)"]], ["a", "i", "e", "f", "m", "n"])},
              ["t1", "t2"], {}, False, ELECTRONIC),
     "lambda": ({"rl1": ([["1"], ["l1"], ["l2"]], [["1"]], ["a", "i"])}, ["t1", "t2"], {}, False, LAMBDA),
+    # antisymmetric in a,b and i,j, with terms that hold no l: hoisted, outside the antisymmetrizer
+    "lambda_doubles": ({"rl2": ([["1"], ["l1"], ["l2"]], [["1"]], ["a", "b", "i", "j"])},
+                       ["t1", "t2"], {}, False, LAMBDA_DOUBLES),
+    # terms under PP3 and PP6 operators, which level 4 puts under one antisymmetrizer
+    "ccsdt_paired": ({"rt3": ([["e3(i,j,k,c,b,a)"]], [["1"]], ["a", "b", "c", "i", "j", "k"])},
+                     ["t1", "t2", "t3"], {}, False, ELECTRONIC),
+    "eom_ccsdt": ({"sigma3": ([["e3(i,j,k,c,b,a)"]], [["r1"], ["r2"], ["r3"]], ["a", "b", "c", "i", "j", "k"])},
+                  ["t1", "t2", "t3"], {"use_trial_index": True}, False, ELECTRONIC),
     "ccsd_spin": ({"rt1": ([["e1(i,a)"]], [["1"]], ["a", "i"]),
                    "rt2": ([["e2(i,j,b,a)"]], [["1"]], ["a", "b", "i", "j"])}, ["t1", "t2"], {}, True, ELECTRONIC),
     # QED-CCSD-21 residuals: a single cavity mode (no boson labels), dipole couplings, the scalar w0,
@@ -83,11 +95,12 @@ sys.path.insert(0, sys.argv[2])
 import pdaggerq
 from extract_spins import get_spin_labels
 
-eqs, T, options, spin, variants, hamiltonian = json.loads(sys.argv[1])
+eqs, T, options, spin, variants, hamiltonian, paired = json.loads(sys.argv[1])
 names = []
 graphs = {name: pdaggerq.pq_opt({**options, **variant}) for name, variant in variants.items()}
 for name, (left, right, order) in eqs.items():
     pq = pdaggerq.pq_helper('fermi')
+    pq.set_find_paired_permutations(paired)
     pq.set_left_operators(left)
     pq.set_right_operators(right)
     for coefficient, operator in hamiltonian:
@@ -111,7 +124,7 @@ NO, NV, NL = 3, 4, 2
 
 def generate(case):
     eqs, T, options, spin, hamiltonian = CASES[case]
-    args = json.dumps([eqs, T, options, spin, VARIANTS, hamiltonian])
+    args = json.dumps([eqs, T, options, spin, VARIANTS, hamiltonian, case.endswith("_paired")])
     harness = os.path.join(script_path, "..", "pq_graph", "tests")
     result = subprocess.run([sys.executable, "-c", GENERATOR, args, harness], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr[-3000:]

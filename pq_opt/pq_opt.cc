@@ -61,6 +61,10 @@ void PQOpt::set_options(const py::dict &options) {
             calls_ = value.cast<double>();
             if (!(calls_ >= 1.0)) throw std::invalid_argument("pq_opt: calls must be at least 1");
         }
+        else if (k == "element_cost") {
+            element_cost_ = value.cast<double>();
+            if (!(element_cost_ >= 0.0)) throw std::invalid_argument("pq_opt: element_cost must not be negative");
+        }
         else if (k == "permute_eri") ingest_.permute_eri = value.cast<bool>();
         else if (k == "has_symmetric_eri") ingest_.symmetric_eri = value.cast<bool>();
         else if (k == "use_trial_index") ingest_.use_trial_index = value.cast<bool>();
@@ -123,21 +127,37 @@ void PQOpt::add(const pq_helper &pq, const std::string &name, const std::vector<
 }
 
 void PQOpt::optimize() {
-    // level 4 builds blocks only when that makes the code cheaper: both versions are built, and
-    // the one with fewer flops per call (plus its once-only flops spread over the calls) is kept
-    auto [program, reused_program] = build(false);
+    // level 4 builds blocks, and puts the terms of an equation under one permutation operator,
+    // only when that makes the code cheaper. its merges are chosen one at a time, so counting the
+    // elements moved can also lead to worse ones than counting flops alone: both are tried. every
+    // version is built, and the one with the least
+    // work per call (flops and elements moved, plus its once-only work spread over the calls) is kept
+    auto [program, reused_program] = build(equations_, false, element_cost_);
     if (opt_level_ >= 4) {
-        auto [block_program, block_reused_program] = build(true);
-        auto flops = [&](const Program &p) {
+        auto total_work = [&](const Program &p, const Program &once) {
             double total = 0.0;
-            for (const Stmt &stmt : p.stmts) total += cost(stmt.rhs, sizes_);
+            for (const Stmt &stmt : p.stmts) total += work(stmt, sizes_, element_cost_);
+            for (const Stmt &stmt : once.stmts) total += work(stmt, sizes_, element_cost_) / calls_;
             return total;
         };
-        double without = flops(program) + flops(reused_program) / calls_;
-        double with = flops(block_program) + flops(block_reused_program) / calls_;
-        if (with < without * (1.0 - 1e-12)) {
-            program = std::move(block_program);
-            reused_program = std::move(block_reused_program);
+        double least = total_work(program, reused_program);
+        auto consider = [&](const std::vector<Equation> &equations, bool blocks) {
+            for (double element_cost : {element_cost_, 0.0}) {
+                auto [other, other_reused] = build(equations, blocks, element_cost);
+                double total = total_work(other, other_reused);
+                if (total >= least * (1.0 - 1e-12)) continue;
+                least = total;
+                program = std::move(other);
+                reused_program = std::move(other_reused);
+            }
+        };
+        consider(equations_, false);
+        consider(equations_, true);
+        // matching up to antisymmetry is what unify_permutations relies on
+        std::vector<Equation> unified = equations_;
+        if (use_antisymmetry_ && unify_permutations(unified)) {
+            consider(unified, false);
+            consider(unified, true);
         }
     }
     program_ = std::move(program);
@@ -145,7 +165,8 @@ void PQOpt::optimize() {
     optimized_ = true;
 }
 
-std::pair<Program, Program> PQOpt::build(bool blocks) const {
+std::pair<Program, Program> PQOpt::build(std::vector<Equation> equations, bool blocks,
+                                         double element_cost) const {
     // level 0: terms as given; level >= 1: optimal contraction order per term;
     // level >= 2: also shared intermediates, computed first; level >= 3: first of all, what
     // does not change between calls (reused_), in a program of its own; level >= 4: terms
@@ -154,7 +175,6 @@ std::pair<Program, Program> PQOpt::build(bool blocks) const {
     // blocks, before all of that, terms that are one varying tensor times fixed ones read
     // blocks of their fixed parts. a copy of the equations is rewritten, so optimizing again
     // starts from pdaggerq's terms
-    std::vector<Equation> equations = equations_;
     std::vector<Equation> reused;
     if (blocks) reused = jacobian_blocks(equations, sizes_, calls_, use_antisymmetry_);
     if (opt_level_ >= 3) {
@@ -164,8 +184,9 @@ std::pair<Program, Program> PQOpt::build(bool blocks) const {
     if (opt_level_ >= 4) {
         std::vector<Equation> sums = merge_terms(equations, reused.size() + 1, use_antisymmetry_);
         reused.insert(reused.end(), sums.begin(), sums.end());
-        std::vector<Equation> per_call_sums = merge_by_anchor(equations, sizes_, use_antisymmetry_);
+        std::vector<Equation> per_call_sums = merge_by_anchor(equations, sizes_, element_cost, use_antisymmetry_);
         equations.insert(equations.begin(), per_call_sums.begin(), per_call_sums.end());
+        equations = split_permutations(std::move(equations));
     }
     std::vector<Equation> program_equations;
     if (opt_level_ >= 2)
@@ -185,6 +206,7 @@ std::pair<Program, Program> PQOpt::build(bool blocks) const {
         if (!read_per_call.count(eq.lhs.key)) free_reused.insert(eq.lhs.key);
 
     // the once-only program shares intermediates too; its tmps_ keys start with "r"
+    reused = split_permutations(std::move(reused), "r");
     std::vector<Equation> reused_equations;
     if (opt_level_ >= 2 && !reused.empty())
         reused_equations = extract_intermediates(reused, sizes_, max_temps_, use_antisymmetry_, "r");

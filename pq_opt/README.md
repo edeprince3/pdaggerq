@@ -122,7 +122,16 @@ methods](#use-in-pdaggerqs-numerical-methods)).
 
 ### Merging (opt_level 4)
 
-Three passes sum terms that differ in one part, then contract once:
+First, each equation is put under one permutation operator. pdaggerq gives every term the smallest
+operator that works for it (`P(i,j)`, `PP3`, `PP6`, ...), and terms with different operators cannot
+be summed. If an equation is antisymmetric in some of its lhs labels, every term can instead carry
+the full antisymmetrizer over those labels, with its coefficient scaled by the ratio of the numbers
+of permutations. pq_opt checks the antisymmetry on the terms themselves (swapping two labels must
+turn their sum into minus itself) and leaves an equation without any alone. The lhs labels inside
+the terms can then be renamed freely, so more terms match. The antisymmetrizer is applied once per
+group of labels, through `tmps_["q0001_..."]`. With `use_antisymmetry` off this step is skipped.
+
+Then three passes sum terms that differ in one part, and contract once:
 
 - **Jacobian blocks.** Terms that are one varying tensor (e.g. `r1`) times any number of fixed
   tensors, with the varying tensor contracted the same way, are combined into a single term. It
@@ -135,11 +144,19 @@ Three passes sum terms that differ in one part, then contract once:
 - **Fixed side.** Terms that multiply the same varying tensors, in the same way, by one fixed
   tensor each are combined into a single term. It reads the sum of those fixed tensors, built once as a
   `reused_`. In EOMCC these sums are elements of the similarity-transformed Hamiltonian.
-- **Anchor.** Terms that multiply the same tensor (their largest fixed tensor, or their largest
-  tensor when nothing varies) by different parts become one term. It reads the sum of those
-  parts, `tmps_["s0001_..."]`, built on every call. A term takes part only if building its part
+- **Anchor.** Terms that multiply the same tensor (a fixed one, or any tensor when nothing
+  varies) by different parts become one term. It reads the sum of those parts,
+  `tmps_["s0001_..."]`, built on every call. A term takes part only if building its part
   first costs less than its own best order, and a group only if the flops saved exceed the one
-  remaining contraction. This pass applies to CC residuals too.
+  remaining contraction. A term may fit several groups; the group that saves the most is built
+  first. This pass applies to CC residuals too, where the sums are the usual dressed integrals:
+  the spin-orbital CCSDT t3 residual becomes seven contractions, of t3 with F_ae, F_mi, W_abef,
+  W_mnij, and W_mbej, and of t2 with W_abei and W_mbij.
+
+Level 4 builds the code with and without the single permutation operator, and keeps whichever costs
+less. Costs here include the elements moved, not only the flops: every element read or written counts
+as `element_cost` flops. Copying the vvvv integrals to add terms to them, for example, does no flops
+but takes as long as a large contraction, so CCSD contracts the bare integrals with t2 + t1 t1.
 
 Terms are merged only when they carry the same permutation operator, and only when their parts
 carry the same indices. (With labeled cavity modes, a free mode label can appear on several
@@ -191,6 +208,7 @@ Options are passed as a dict to the constructor or to `set_options`.
 | `nocc`, `nvirt` | – | Set `sizes["o"]` and `sizes["v"]` when positive (pq_graph's names). |
 | `max_temps` | -1 | The most shared intermediates to create at level 2 and above; -1 means no limit. |
 | `use_antisymmetry` | `True` | Match products up to the antisymmetry pdaggerq assumes. This covers `eri` and amplitudes, never user-defined operators, other integrals, or bosons. With `False`, only identical products are matched. |
+| `element_cost` | 150 | Flops that moving one element (reading or writing it) is worth when level 4 chooses what to merge. The default was measured with TiledArray on 28- and 40-core nodes; 0 counts flops only. |
 | `varying` | `["r", "l"]` | The tensors that change between calls (level 3 and above). |
 | `calls` | 10 | How many calls the generated code is expected to serve (level 3 and above). |
 | `use_trial_index` | `False` | Give r and l amplitudes a leading axis over trial vectors. |
@@ -280,6 +298,7 @@ pq_helper strings --ingest--> Equation --> passes --> build_program --> Program 
 | `ingest.cc` | Reads pdaggerq's strings into terms: tensor names and blocks, `eri` permutation, antisymmetry, traces, permutation operators, coefficients snapped to exact fractions. |
 | `pdaggerq_access.h` | Every read of pdaggerq's data structures that differs between releases (e.g. labeled vs. unlabeled bosons). |
 | `order.cc` | The cheapest contraction tree of a term, by dynamic programming over subsets of its tensors, and the cost model. |
+| `permutations.cc` | One permutation operator per equation (level 4). |
 | `intermediates.cc` | Shared intermediates (level 2), hoisting (level 3), and merging (level 4). |
 | `build_program.cc` | Turns terms into statements and frees intermediates after their last use. |
 | `printer.h`, `printer.cc`, `numpy_printer.cc`, `tiledarray_printer.cc` | The code printers. A new backend implements one statement at a time. |
@@ -296,6 +315,7 @@ is summed.
 | Test | Checks |
 |---|---|
 | `tests/pq_opt_equivalence_test.py` | Code from every level, on random antisymmetric tensors, agrees with level 0. Includes CC, EOM, Hbar, lambda, spin-blocked and QED cases. |
+| `tests/pq_opt_permutations_test.py` | Level 4 puts the terms of an antisymmetric equation under one permutation operator, and only those. |
 | `tests/pq_opt_blocks_test.py` | Spin blocks and permutation operators, including paired ones, against spin-orbital equations. |
 | `tests/pq_opt_coefficient_test.py` | Coefficient snapping. |
 | `tests/pq_opt_neo_test.py` | Nuclear-electronic (NEO) residuals against pq_graph. |

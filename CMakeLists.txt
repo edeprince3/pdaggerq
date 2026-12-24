@@ -127,6 +127,7 @@ pybind11_add_module(_pdaggerq
 
         pq_opt/ingest.cc
         pq_opt/order.cc
+        pq_opt/permutations.cc
         pq_opt/intermediates.cc
         pq_opt/build_program.cc
         pq_opt/printer.cc
