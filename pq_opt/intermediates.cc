@@ -46,8 +46,12 @@
 // sum of their fixed tensors (built once; an element of Hbar in EOM-CC). Then terms that
 // multiply the same fixed tensor, in the same way, by different per-call parts are one
 // term, reading the sum of those parts (built on every call), when that saves flops. In
-// code where nothing varies between calls (e.g. CC residuals), the same is done with each
-// term's largest tensor.
+// code where nothing varies between calls (e.g. CC residuals), the same is done with any
+// tensor the terms share, e.g. t2 times the sum of everything it multiplies.
+//
+// Terms merge only under the same permutation operator. unify_permutations (permutations.cc)
+// runs first and puts all terms of an antisymmetric equation under one; terms are then
+// matched up to the names of its lhs labels as well.
 //
 // Jacobian blocks (opt_level 4) come first: terms that are one varying tensor (e.g. R1)
 // times fixed ones, with the varying tensor contracted the same way, read one block, the sum
@@ -304,6 +308,7 @@ std::vector<Equation> hoist_invariants(std::vector<Equation> &eqs, const Sizes &
         // the terms that never vary, summed once
         if (!constant.terms.empty()) {
             constant.lhs = {"reused_", intermediate_key(++count, eq.lhs.idx), eq.lhs.idx};
+            constant.antisymmetric = eq.antisymmetric;
             Term read;
             read.tensors = {constant.lhs};
             read.comment = "the terms of " + eq.lhs.name + " that do not vary between calls";
@@ -325,7 +330,33 @@ struct Member {
     int sign;                                // its common part = sign * the group's arrangement
     std::map<std::string, std::string> map;  // its summed labels in the common part -> "#k" tokens
     std::vector<size_t> common;              // positions of the common part's tensors in the term
+    std::map<std::string, std::string> lhs;  // renaming of the lhs labels (Equation::antisymmetric)
 };
+
+// rename the lhs labels a product carries, by order of appearance: the first label of an
+// antisymmetric group that appears becomes the group's first, and so on. the renaming covers
+// the labels that do not appear too. returns the sign of the permutation
+int rename_lhs(std::vector<TensorRef> &tensors, const std::vector<std::vector<std::string>> &groups,
+               std::map<std::string, std::string> &renaming) {
+    int sign = 1;
+    renaming.clear();
+    for (const std::vector<std::string> &group : groups) {
+        std::vector<size_t> met;
+        auto meet = [&](const std::string &label) {
+            size_t k = std::find(group.begin(), group.end(), label) - group.begin();
+            if (k < group.size() && std::find(met.begin(), met.end(), k) == met.end()) met.push_back(k);
+        };
+        for (const TensorRef &t : tensors)
+            for (const Index &i : t.idx) meet(i.label);
+        for (const std::string &label : group) meet(label);
+        for (size_t k = 0; k < met.size(); k++) renaming[group[met[k]]] = group[k];
+        sign *= parity(met);
+    }
+    for (TensorRef &t : tensors)
+        for (Index &i : t.idx)
+            if (auto it = renaming.find(i.label); it != renaming.end()) i.label = it->second;
+    return sign;
+}
 
 // terms that share a common part and a permutation operator
 struct Group {
@@ -335,72 +366,80 @@ struct Group {
 
 /**
  * group an equation's terms by a common part (e.g. their varying tensors), up to the
- * antisymmetry of those tensors and the names of their summed labels, and by permutation operator
- * @param common_of the positions of a term's common tensors; empty if the term takes no part
+ * antisymmetry of those tensors and the names of their summed labels, and by permutation
+ * operator. terms under the full antisymmetrizer (Equation::antisymmetric) are also matched up to
+ * the names of the lhs labels it covers
+ * @param common_of the positions of a term's common tensors: one entry per choice of them (a term
+ *        is a member once per choice), none if the term takes no part
  */
 std::vector<Group> group_by_common(const Equation &eq,
-                                   const std::function<std::vector<size_t>(const Term &)> &common_of,
+                                   const std::function<std::vector<std::vector<size_t>>(const Term &)> &common_of,
                                    bool use_antisymmetry) {
     std::map<std::string, size_t> group_of;  // key -> position in groups
     std::vector<Group> groups;
 
     for (size_t n = 0; n < eq.terms.size(); n++) {
         const Term &term = eq.terms[n];
-        std::vector<size_t> common = common_of(term);
-        if (common.empty()) continue;
-
-        // the smallest text of the common part over its antisymmetric arrangements; summed labels
-        // are numbered in order of appearance, external labels (on the lhs) keep their names
-        std::vector<std::pair<std::vector<TensorRef>, int>> choices = {{{}, 1}};
-        for (size_t position : common) {
-            std::vector<std::pair<std::vector<TensorRef>, int>> next;
-            for (const auto &[ts, sign] : choices)
-                for (const auto &[a, s] : arrangements(term.tensors[position], use_antisymmetry)) {
-                    std::vector<TensorRef> more = ts;
-                    more.push_back(a);
-                    next.push_back({more, sign * s});
-                }
-            choices = std::move(next);
-        }
-        std::string best;
-        Member member{n, 1, {}, common};
-        std::vector<TensorRef> best_arrangement;
-        for (const auto &[ts, sign] : choices) {
-            std::map<std::string, std::string> token;
-            std::string text;
-            for (const TensorRef &t : ts) {
-                text += t.name + "[" + t.key + "](";
-                for (const Index &i : t.idx) {
-                    bool external = std::find(eq.lhs.idx.begin(), eq.lhs.idx.end(), i) != eq.lhs.idx.end();
-                    if (!external && !token.count(i.label)) token[i.label] = "#" + std::to_string(token.size());
-                    text += (external ? i.label : token[i.label]) + ",";
-                }
-                text += ")";
+        for (const std::vector<size_t> &common : common_of(term)) {
+            // the smallest text of the common part over its antisymmetric arrangements; summed labels
+            // are numbered in order of appearance, external labels (on the lhs) keep their names
+            std::vector<std::pair<std::vector<TensorRef>, int>> choices = {{{}, 1}};
+            for (size_t position : common) {
+                std::vector<std::pair<std::vector<TensorRef>, int>> next;
+                for (const auto &[ts, sign] : choices)
+                    for (const auto &[a, s] : arrangements(term.tensors[position], use_antisymmetry)) {
+                        std::vector<TensorRef> more = ts;
+                        more.push_back(a);
+                        next.push_back({more, sign * s});
+                    }
+                choices = std::move(next);
             }
-            if (!best.empty() && text >= best) continue;
-            best = text;
-            member.sign = sign;
-            member.map = token;
-            best_arrangement = ts;
-        }
-        for (const PermTerm &p : term.perms) {
-            best += "|" + std::to_string(p.sign);
-            for (const auto &[x, y] : p.swaps) best += "(" + x + "," + y + ")";
-        }
+            std::string best;
+            Member member{n, 1, {}, common, {}};
+            std::vector<TensorRef> best_arrangement;
+            for (auto &[ts, sign] : choices) {
+                // a term without the operator (a hoisted constant) keeps its lhs labels
+                std::map<std::string, std::string> renaming;
+                if (!term.perms.empty()) sign *= rename_lhs(ts, eq.antisymmetric, renaming);
 
-        auto it = group_of.find(best);
-        if (it == group_of.end()) {
-            it = group_of.emplace(best, groups.size()).first;
-            groups.push_back({best_arrangement, {}});
+                std::map<std::string, std::string> token;
+                std::string text;
+                for (const TensorRef &t : ts) {
+                    text += t.name + "[" + t.key + "](";
+                    for (const Index &i : t.idx) {
+                        bool external = std::find(eq.lhs.idx.begin(), eq.lhs.idx.end(), i) != eq.lhs.idx.end();
+                        if (!external && !token.count(i.label)) token[i.label] = "#" + std::to_string(token.size());
+                        text += (external ? i.label : token[i.label]) + ",";
+                    }
+                    text += ")";
+                }
+                if (!best.empty() && text >= best) continue;
+                best = text;
+                member.sign = sign;
+                member.map = token;
+                member.lhs = renaming;
+                best_arrangement = ts;
+            }
+            for (const PermTerm &p : term.perms) {
+                best += "|" + std::to_string(p.sign);
+                for (const auto &[x, y] : p.swaps) best += "(" + x + "," + y + ")";
+            }
+
+            auto it = group_of.find(best);
+            if (it == group_of.end()) {
+                it = group_of.emplace(best, groups.size()).first;
+                groups.push_back({best_arrangement, {}});
+            }
+            groups[it->second].members.push_back(member);
         }
-        groups[it->second].members.push_back(member);
     }
     return groups;
 }
 
-// the rest of a member's term (the tensors not in its common part), with the labels it shares
-// with the common part renamed to the group's (the first member's). labels summed within the
-// rest keep their names unless those are in use by the group, in which case they get new ones
+// the rest of a member's term (the tensors not in its common part), with the lhs labels renamed
+// as in its common part, and the labels it shares with that part renamed to the group's (the first
+// member's). labels summed within the rest keep their names unless those are in use by the group,
+// in which case they get new ones
 std::vector<TensorRef> rest_of(const Equation &eq, const Group &group, const Member &m) {
     std::map<std::string, std::string> label_of;   // "#k" -> the group's label
     for (const auto &[label, token] : group.members[0].map) label_of[token] = label;
@@ -417,6 +456,7 @@ std::vector<TensorRef> rest_of(const Equation &eq, const Group &group, const Mem
         if (std::find(m.common.begin(), m.common.end(), p) != m.common.end()) continue;
         TensorRef t = term.tensors[p];
         for (Index &i : t.idx) {
+            if (auto it = m.lhs.find(i.label); it != m.lhs.end()) i.label = it->second;
             auto shared = m.map.find(i.label);
             if (shared != m.map.end()) {
                 i.label = label_of.at(shared->second);
@@ -483,7 +523,8 @@ std::vector<Equation> merge_terms(std::vector<Equation> &eqs, size_t first_id, b
             if (term.tensors[p].varies) varying.push_back(p);
             else fixed++;
         }
-        return fixed == 1 ? varying : std::vector<size_t>{};
+        if (fixed != 1 || varying.empty()) return std::vector<std::vector<size_t>>{};
+        return std::vector<std::vector<size_t>>{varying};
     };
 
     for (Equation &eq : eqs) {
@@ -548,11 +589,11 @@ std::vector<Equation> jacobian_blocks(std::vector<Equation> &eqs, const Sizes &s
             if (term.tensors[p].varies) varying.push_back(p);
             else fixed++;
         }
-        if (varying.size() != 1 || fixed == 0) return std::vector<size_t>{};
+        if (varying.size() != 1 || fixed == 0) return std::vector<std::vector<size_t>>{};
         for (size_t p = 0; p < term.tensors.size(); p++)
             for (const Index &i : term.tensors[p].idx)
-                if (p != varying[0] && i.space == 'b') return std::vector<size_t>{};
-        return varying;
+                if (p != varying[0] && i.space == 'b') return std::vector<std::vector<size_t>>{};
+        return std::vector<std::vector<size_t>>{varying};
     };
 
     // what a term costs as hoisting would order it: flops per call, and flops of what it stores
@@ -628,78 +669,109 @@ std::vector<Equation> jacobian_blocks(std::vector<Equation> &eqs, const Sizes &s
     return blocks;
 }
 
-std::vector<Equation> merge_by_anchor(std::vector<Equation> &eqs, const Sizes &sizes, bool use_antisymmetry) {
+std::vector<Equation> merge_by_anchor(std::vector<Equation> &eqs, const Sizes &sizes, double element_cost,
+                                      bool use_antisymmetry) {
     std::vector<Equation> sums;
 
-    // when some tensor varies between calls, only terms with varying tensors take part, and
-    // their anchor is their largest fixed tensor (what they share must not change between
-    // calls in a way the sum does not); otherwise every term takes part, anchored on its
-    // largest tensor
+    // with varying tensors (r, l), only terms that hold one take part, anchored on a fixed tensor
+    // (the others run once, or vary between calls in a way the sum does not); otherwise every
+    // term does, anchored on any tensor
     bool any_varying = false;
     for (const Equation &eq : eqs)
         for (const Term &term : eq.terms)
             for (const TensorRef &t : term.tensors) any_varying |= t.varies;
 
-    // the terms grouped by their anchor F (the first, if tied) and the permutation operator. a
-    // group of c_k P[F R_k] becomes P[F S] with S = sum_k c_k R_k, computed on every call.
-    // terms whose rest carries boson labels are left alone: renaming a summed boson label would
-    // break the label rule (ir.h)
-    auto anchor = [&](const Term &term) {
+    // the tensors F a term can be anchored on. a group of c_k P[F R_k] becomes P[F S] with
+    // S = sum_k c_k R_k, computed on every call. an anchor whose rest carries boson labels is left
+    // out: renaming a summed boson label would break the label rule (ir.h)
+    auto anchors = [&](const Term &term) {
+        std::vector<std::vector<size_t>> found;
         bool takes_part = !any_varying;
-        long largest = -1;
-        double largest_size = -1.0;
+        for (const TensorRef &t : term.tensors) takes_part |= t.varies;
+        if (!takes_part || term.tensors.size() < 2) return found;
         for (size_t p = 0; p < term.tensors.size(); p++) {
-            const TensorRef &t = term.tensors[p];
-            if (t.varies) {
-                takes_part = true;
-            } else if (extent(t.idx, sizes) > largest_size) {
-                largest = static_cast<long>(p);
-                largest_size = extent(t.idx, sizes);
-            }
+            bool usable = !term.tensors[p].varies;
+            for (size_t q = 0; q < term.tensors.size(); q++)
+                for (const Index &i : term.tensors[q].idx) usable &= q == p || i.space != 'b';
+            if (usable) found.push_back({p});
         }
-        if (!takes_part || largest < 0 || term.tensors.size() < 2) return std::vector<size_t>{};
-        for (size_t p = 0; p < term.tensors.size(); p++)
-            for (const Index &i : term.tensors[p].idx)
-                if (static_cast<long>(p) != largest && i.space == 'b') return std::vector<size_t>{};
-        return std::vector<size_t>{static_cast<size_t>(largest)};
+        return found;
+    };
+
+    // a member of a group, and the work (flops, and elements moved) saved by building its rest and reading it from the sum
+    struct Gain {
+        const Member *member;
+        double work;
+    };
+    struct Choice {
+        const Group *group;
+        Indices idx;             // the sum's indices
+        double contraction;      // work of F with S
+        std::vector<Gain> gains;
     };
 
     for (Equation &eq : eqs) {
+        std::vector<double> own; // each term's cost in its own best order
+        for (const Term &term : eq.terms) own.push_back(work(optimal_expr(term, eq.lhs.idx, sizes), sizes, element_cost));
+
+        // contracting F with S once replaces one such contraction per term, but each term must
+        // then build its rest first, which may cost more than its own best order. a term takes
+        // part only if that costs less than its best order
+        std::vector<Group> groups = group_by_common(eq, anchors, use_antisymmetry);
+        std::vector<Choice> choices;
+        for (const Group &group : groups) {
+            if (group.members.size() < 2) continue;
+            Choice choice{&group, sum_indices(eq, group, rest_of(eq, group, group.members[0])), 0.0, {}};
+            Indices touched = group.common[0].idx;
+            for (const Index &i : choice.idx)
+                if (std::find(touched.begin(), touched.end(), i) == touched.end()) touched.push_back(i);
+            choice.contraction = extent(touched, sizes)
+                                 + element_cost * (extent(group.common[0].idx, sizes) + extent(choice.idx, sizes)
+                                                   + extent(eq.lhs.idx, sizes));
+
+            for (const Member *m : fitting(eq, group, choice.idx)) {
+                Term rest;
+                rest.tensors = rest_of(eq, group, *m);
+                double saved = own[m->term] - work(optimal_expr(rest, choice.idx, sizes), sizes, element_cost);
+                if (saved > 0.0) choice.gains.push_back({m, saved});
+            }
+            choices.push_back(std::move(choice));
+        }
+
+        // merge the group that saves the most work, net of the one contraction of F with S, then
+        // look again at what is left. a term can be in several groups, and in one group more than
+        // once (through two tensors of the same kind), but is merged once
         std::vector<bool> merged(eq.terms.size(), false);
         std::vector<Term> added;
-        for (const Group &group : group_by_common(eq, anchor, use_antisymmetry)) {
-            if (group.members.size() < 2) continue;
-            Indices idx = sum_indices(eq, group, rest_of(eq, group, group.members[0]));
-
-            // contracting F with S once replaces one such contraction per term, but each term must
-            // then build its rest first, which may cost more than its own best order. a term takes
-            // part only if that costs less than its best order, and the group only if the flops
-            // saved exceed the one contraction of F with S
-            Indices touched = group.common[0].idx;
-            for (const Index &i : idx)
-                if (std::find(touched.begin(), touched.end(), i) == touched.end()) touched.push_back(i);
-            double final_contraction = extent(touched, sizes);
-
-            std::vector<const Member *> gaining;
-            double saved = 0.0;
-            for (const Member *mp : fitting(eq, group, idx)) {
-                const Member &m = *mp;
-                Term rest;
-                rest.tensors = rest_of(eq, group, m);
-                double own = cost(optimal_expr(eq.terms[m.term], eq.lhs.idx, sizes), sizes);
-                double forced = cost(optimal_expr(rest, idx, sizes), sizes);
-                if (own - forced <= 0.0) continue;
-                gaining.push_back(&m);
-                saved += own - forced;
+        while (true) {
+            const Choice *best = nullptr;
+            std::vector<const Member *> best_members;
+            double best_saving = 0.0;
+            for (const Choice &choice : choices) {
+                std::map<size_t, Gain> gain_of;
+                for (const Gain &g : choice.gains) {
+                    if (merged[g.member->term]) continue;
+                    auto [it, first] = gain_of.emplace(g.member->term, g);
+                    if (!first && g.work > it->second.work) it->second = g;
+                }
+                if (gain_of.size() < 2) continue;
+                double saved = 0.0;
+                for (const auto &[term, g] : gain_of) saved += g.work;
+                if (saved <= choice.contraction * (1.0 + 1e-12)) continue;
+                if (saved - choice.contraction <= best_saving * (1.0 + 1e-12)) continue;
+                best_saving = saved - choice.contraction;
+                best = &choice;
+                best_members.clear();
+                for (const auto &[term, g] : gain_of) best_members.push_back(g.member);
             }
-            if (gaining.size() < 2 || saved <= final_contraction * (1.0 + 1e-12)) continue;
+            if (!best) break;
 
             Equation sum;
-            sum.lhs = {"tmps_", "s" + intermediate_key(sums.size() + 1, idx), idx};
-            for (const Member *m : gaining) {
+            sum.lhs = {"tmps_", "s" + intermediate_key(sums.size() + 1, best->idx), best->idx};
+            for (const Member *m : best_members) {
                 Term piece;
                 piece.coeff = eq.terms[m->term].coeff * m->sign;
-                piece.tensors = rest_of(eq, group, *m);
+                piece.tensors = rest_of(eq, *best->group, *m);
                 piece.comment = eq.terms[m->term].comment;
                 sum.terms.push_back(piece);
                 merged[m->term] = true;
@@ -707,10 +779,10 @@ std::vector<Equation> merge_by_anchor(std::vector<Equation> &eqs, const Sizes &s
 
             // the merged term: F, as the first member writes it, times S
             Term term;
-            term.tensors = group.common;
+            term.tensors = best->group->common;
             term.tensors.push_back(sum.lhs);
-            term.perms = eq.terms[group.members[0].term].perms;
-            term.comment = std::to_string(gaining.size()) + " merged terms";
+            term.perms = eq.terms[best_members[0]->term].perms;
+            term.comment = std::to_string(best_members.size()) + " merged terms";
             added.push_back(term);
             sums.push_back(std::move(sum));
         }

@@ -74,8 +74,9 @@ class PQOpt {
 
   private:
     /// the per-call and once-only programs for the queued equations, with or without
-    /// Jacobian blocks (opt_level 4)
-    std::pair<Program, Program> build(bool blocks) const;
+    /// Jacobian blocks (opt_level 4), from the given equations (equations_, or those after
+    /// unify_permutations). merge_by_anchor chooses merges with element_cost flops per element moved
+    std::pair<Program, Program> build(std::vector<Equation> equations, bool blocks, double element_cost) const;
 
   public:
 
@@ -87,6 +88,7 @@ class PQOpt {
     int print_level_ = 0;
     long max_temps_ = -1;          // most intermediates to create at opt_level >= 2 (-1: no limit)
     bool use_antisymmetry_ = true; // match intermediates up to tensor antisymmetry (opt_level >= 2)
+    double element_cost_ = 150.0;  // flops per element read or written, for choosing merges (opt_level 4)
     double calls_ = 10.0;          // calls the generated code is expected to serve (opt_level 3 hoisting)
     IngestOptions ingest_;
     PrintOptions print_;
